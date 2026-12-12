@@ -2,7 +2,21 @@
 
 # netmon
 
-A lightweight, single-binary Rust network monitor for an always-on Apple Silicon MacBook that follows **TestMy.net's single-stream methodology** against **Cloudflare's edge** (`speed.cloudflare.com`), with built-in SQLite storage, bufferbloat measurement, sleep-vs-outage detection, and a password-protected web dashboard ready for **Cloudflare Tunnel**.
+A lightweight, single-binary Rust network monitor for an always-on Apple Silicon MacBook that follows **TestMy.net's single-stream methodology** against **Cloudflare's edge** (`speed.cloudflare.com`), with built-in SQLite storage, bufferbloat measurement, automatic multi-ISP comparison, sleep-vs-outage detection, and a password-protected web dashboard ready for **Cloudflare Tunnel**.
+
+---
+
+## Demo & Screenshots
+
+![netmon 10-second live demo](assets/demo-promo.gif)
+
+*(Full HD 10-second MP4: [`assets/demo-promo.mp4`](assets/demo-promo.mp4))*
+
+### Dashboard Overview (Single-Stream Speed, Bufferbloat & Continuous 1-Min Ping)
+![netmon dashboard overview](assets/screenshot-dashboard.png)
+
+### Side-by-Side Provider Comparison & Cloudflare L4 TCP Telemetry
+![netmon provider comparison](assets/screenshot-comparison.png)
 
 ---
 
@@ -54,9 +68,13 @@ Download `netmon-macos-arm64.tar.gz` from the **Releases** tab on GitHub (or bui
    - Prompts you to set the admin password (stored as an Argon2id hash in SQLite)
    - Registers and starts a `launchd` LaunchAgent (`com.netmon.agent`) wrapped in `caffeinate -s` so the MacBook stays awake on AC power (with screen off) and auto-restarts on reboot.
 
-2. **Prevent clamshell sleep (optional, if running lid-closed on AC power):**
-   - Plug the MacBook into power (and Ethernet via USB-C if possible for cleanest ISP data).
-   - In **System Settings → Battery → Options**, enable **"Prevent automatic sleeping on power adapter when the display is off"**.
+2. **Prevent clamshell (lid-closed) sleep on AC power:**
+   `caffeinate` prevents idle sleep with the lid open, but macOS forces clamshell sleep when the lid is closed unless disabled:
+   ```bash
+   sudo pmset -c sleep 0 disksleep 0 displaysleep 5
+   sudo pmset -a disablesleep 1
+   ```
+   *(To restore normal laptop sleep later: `sudo pmset -a disablesleep 0`.)*
 
 ---
 

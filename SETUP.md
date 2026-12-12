@@ -126,11 +126,22 @@ cloudflared tunnel info netmon
 
 ---
 
-## Step 3: Keep the MacBook Always-On (Recommended Settings)
+## Step 3: Keep the MacBook Always-On (Prevent Lid-Closed Sleep)
 
-- Keep the MacBook plugged into AC power (and Ethernet via USB-C if available).
-- In **System Settings → Battery → Options**, enable **"Prevent automatic sleeping on power adapter when the display is off"**.
-- `netmon` also automatically detects MacBook sleep/wake gaps and logs them as `host_slept` rather than fake ISP outages.
+`caffeinate` prevents idle sleep while the lid is open, **but macOS forces clamshell sleep when the lid is closed** unless `disablesleep` is enabled.
+
+Run this on the always-on MacBook (plugged into AC power; display still turns off after 5 min):
+
+```bash
+# Lid-closed / headless server mode:
+sudo pmset -c sleep 0 disksleep 0 displaysleep 5
+sudo pmset -a disablesleep 1
+```
+
+Verify with `pmset -g | grep -E "sleep|disablesleep"` (you should see `sleep 0` and `SleepDisabled 1`).  
+*(To restore normal laptop sleep later: `sudo pmset -a disablesleep 0`.)*
+
+`netmon` also automatically detects any sleep/wake gaps and logs them as `host_slept` rather than fake ISP outages.
 
 ---
 

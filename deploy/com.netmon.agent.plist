@@ -5,11 +5,11 @@
   <key>Label</key>
   <string>com.netmon.agent</string>
 
-  <!-- Runs netmon under caffeinate -s so the always-on MacBook doesn't sleep on AC power -->
+  <!-- Runs netmon under caffeinate -ims so the MacBook avoids idle/disk/AC sleep -->
   <key>ProgramArguments</key>
   <array>
     <string>/usr/bin/caffeinate</string>
-    <string>-s</string>
+    <string>-ims</string>
     <string>__HOME__/.local/bin/netmon</string>
     <string>serve</string>
     <string>--config</string>
