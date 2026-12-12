@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>netmon — Network Monitor</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-alt: #161f31;
+      --border: #222d43;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --green: #34d399;
+      --yellow: #fbbf24;
+      --red: #f87171;
+      --blue: #38bdf8;
+      --purple: #a78bfa;
+      --orange: #fb923c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    .wrap {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 1rem 1.25rem 3rem;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 1.25rem;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      letter-spacing: -0.02em;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.22rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .pill.online { background: rgba(52, 211, 153, 0.14); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.35); }
+    .pill.degraded { background: rgba(251, 191, 36, 0.14); color: var(--yellow); border: 1px solid rgba(251, 191, 36, 0.35); }
+    .pill.offline { background: rgba(248, 113, 113, 0.14); color: var(--red); border: 1px solid rgba(248, 113, 113, 0.35); }
+    .pill.neutral { background: rgba(139, 155, 180, 0.12); color: var(--muted); border: 1px solid var(--border); }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .seg button {
+      background: transparent;
+      color: var(--muted);
+      border: none;
+      padding: 0.42rem 0.7rem;
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 500;
+    }
+    .seg button.active {
+      background: var(--blue);
+      color: #06101a;
+      font-weight: 600;
+    }
+    .btn {
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.44rem 0.8rem;
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 500;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .btn:hover { border-color: var(--blue); color: var(--blue); }
+    .btn.primary { background: var(--blue); color: #06101a; border-color: var(--blue); font-weight: 600; }
+    .btn.primary:hover { opacity: 0.9; color: #06101a; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1.25rem;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.95rem 1.05rem;
+    }
+    .kpi .label {
+      color: var(--muted);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 0.35rem;
+    }
+    .kpi .val {
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .kpi .sub {
+      color: var(--muted);
+      font-size: 0.78rem;
+      margin-top: 0.3rem;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(520px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    @media (max-width: 600px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.1rem;
+      margin-bottom: 1rem;
+    }
+    .grid-2 .card { margin-bottom: 0; }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 0.7rem;
+    }
+    .card h2 {
+      margin: 0;
+      font-size: 0.96rem;
+      font-weight: 600;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+    .legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .chart-box {
+      position: relative;
+      width: 100%;
+      height: 230px;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(11, 15, 23, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.45rem 0.65rem;
+      font-size: 0.76rem;
+      color: var(--text);
+      white-space: nowrap;
+      display: none;
+      z-index: 10;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.4);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.55rem 0.6rem;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .table-wrap { overflow-x: auto; }
+    .tag {
+      display: inline-block;
+      padding: 0.12rem 0.45rem;
+      border-radius: 6px;
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+    .tag.ok { background: rgba(52, 211, 153, 0.14); color: var(--green); }
+    .tag.warn { background: rgba(251, 191, 36, 0.14); color: var(--yellow); }
+    .tag.bad { background: rgba(248, 113, 113, 0.14); color: var(--red); }
+    .tag.info { background: rgba(56, 189, 248, 0.14); color: var(--blue); }
+    .muted { color: var(--muted); }
+    .events-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .ev {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.45rem 0.65rem;
+      background: var(--panel-alt);
+      border-radius: 8px;
+      font-size: 0.8rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>netmon</h1>
+        <span id="statusPill" class="pill neutral">Loading</span>
+        <span id="runningPill" class="pill neutral" style="display:none;">Running Speed Test...</span>
+      </div>
+      <div class="controls">
+        <div class="seg" id="rangeSeg">
+          <button data-range="6h">6h</button>
+          <button data-range="24h" class="active">24h</button>
+          <button data-range="7d">7d</button>
+          <button data-range="30d">30d</button>
+          <button data-range="all">All</button>
+        </div>
+        <button class="btn" id="btnPing">Run Ping</button>
+        <button class="btn primary" id="btnSpeed">Run Speed Test</button>
+        <a class="btn" id="exportSpeedCsv" href="/api/export/speed.csv?range=24h">CSV</a>
+        <a class="btn" id="exportSpeedJson" href="/api/export/speed.json?range=24h">JSON</a>
+        <form method="POST" action="/logout" style="margin:0;">
+          <button class="btn" type="submit">Logout</button>
+        </form>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi">
+        <div class="label">Download (1-Stream)</div>
+        <div class="val" id="kpiDl">—</div>
+        <div class="sub" id="kpiDlSub">Sustained &amp; consistency</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Upload (1-Stream)</div>
+        <div class="val" id="kpiUl">—</div>
+        <div class="sub" id="kpiUlSub">Incompressible PRNG</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Bufferbloat (Idle → Loaded)</div>
+        <div class="val" id="kpiBloat">—</div>
+        <div class="sub" id="kpiBloatSub">DL / UL latency delta</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Uptime &amp; Loss</div>
+        <div class="val" id="kpiUptime">—</div>
+        <div class="sub" id="kpiUptimeSub">Range reliability</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Gateway vs. 1.1.1.1 Ping</div>
+        <div class="val" id="kpiPing">—</div>
+        <div class="sub" id="kpiPingSub">Wi-Fi/Router vs. ISP</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Edge &amp; Context</div>
+        <div class="val" id="kpiCtx">—</div>
+        <div class="sub" id="kpiCtxSub">Colo, ASN, interface</div>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Single-Stream Speed (TestMy.net SmarTest, Mbps)</h2>
+          <div class="legend">
+            <span><i class="dot" style="background:var(--blue)"></i>Download</span>
+            <span><i class="dot" style="background:var(--purple)"></i>Upload</span>
+          </div>
+        </div>
+        <div class="chart-box">
+          <canvas id="chartSpeed"></canvas>
+          <div class="tooltip" id="tipSpeed"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Bufferbloat — Idle vs. Loaded Latency (ms)</h2>
+          <div class="legend">
+            <span><i class="dot" style="background:var(--green)"></i>Idle p50</span>
+            <span><i class="dot" style="background:var(--orange)"></i>DL Loaded p50</span>
+            <span><i class="dot" style="background:var(--red)"></i>UL Loaded p50</span>
+          </div>
+        </div>
+        <div class="chart-box">
+          <canvas id="chartBloat"></canvas>
+          <div class="tooltip" id="tipBloat"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:1rem;">
+      <div class="card-head">
+        <h2>Continuous Health — 1-Min Ping (Gateway vs. 1.1.1.1) &amp; Packet Loss</h2>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--green)"></i>Gateway p50 (ms)</span>
+          <span><i class="dot" style="background:var(--blue)"></i>1.1.1.1 p50 (ms)</span>
+          <span><i class="dot" style="background:var(--yellow)"></i>1.1.1.1 p95 (ms)</span>
+          <span><i class="dot" style="background:var(--red)"></i>Packet Loss (%)</span>
+        </div>
+      </div>
+      <div class="chart-box">
+        <canvas id="chartPing"></canvas>
+        <div class="tooltip" id="tipPing"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Recent Speed Tests (Single-Stream + CF L4 TCP Telemetry)</h2>
+        <span class="muted" id="lastUpdated">—</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Trigger</th>
+              <th>DL Mbps</th>
+              <th>DL Sust / CV</th>
+              <th>UL Mbps</th>
+              <th>UL Sust / CV</th>
+              <th>Idle p50</th>
+              <th>DL Bloat</th>
+              <th>UL Bloat</th>
+              <th>CF L4 Retrans</th>
+              <th>Edge / IP</th>
+              <th>Flags</th>
+            </tr>
+          </thead>
+          <tbody id="speedTableBody">
+            <tr><td colspan="12" class="muted">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Outages &amp; System Events (Sleep vs. ISP Outage)</h2>
+      </div>
+      <div class="events-list" id="eventsList">
+        <div class="muted">No events in selected range.</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentRange = '24h';
+    let lastData = null;
+    let pollTimer = null;
+
+    const fmtNum = (v, d = 1) => (v === null || v === undefined ? '—' : Number(v).toFixed(d));
+    const fmtTs = (ts) => new Date(ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const fmtShortTime = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    function bloatTag(ms) {
+      if (ms === null || ms === undefined) return '<span class="muted">—</span>';
+      const cls = ms < 30 ? 'ok' : ms < 100 ? 'warn' : 'bad';
+      return `<span class="tag ${cls}">+${fmtNum(ms, 0)} ms</span>`;
+    }
+
+    async function fetchOverview() {
+      try {
+        const res = await fetch(`/api/overview?range=${encodeURIComponent(currentRange)}`);
+        if (res.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        const data = await res.json();
+        lastData = data;
+        render(data);
+        schedulePoll(data.speed_test_running ? 3000 : 30000);
+      } catch (e) {
+        console.error('fetch error', e);
+        schedulePoll(10000);
+      }
+    }
+
+    function schedulePoll(ms) {
+      if (pollTimer) clearTimeout(pollTimer);
+      pollTimer = setTimeout(fetchOverview, ms);
+    }
+
+    function render(d) {
+      const f = d.latest_fast;
+      const s = d.latest_speed;
+      const sum = d.summary || {};
+
+      // Status pill
+      const pill = document.getElementById('statusPill');
+      const st = f ? f.status : 'neutral';
+      pill.className = `pill ${st}`;
+      pill.textContent = f ? f.status : 'Waiting';
+
+      const runningPill = document.getElementById('runningPill');
+      const btnSpeed = document.getElementById('btnSpeed');
+      runningPill.style.display = d.speed_test_running ? 'inline-flex' : 'none';
+      btnSpeed.disabled = d.speed_test_running;
+
+      document.getElementById('exportSpeedCsv').href = `/api/export/speed.csv?range=${currentRange}`;
+      document.getElementById('exportSpeedJson').href = `/api/export/speed.json?range=${currentRange}`;
+      document.getElementById('lastUpdated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+
+      // KPIs
+      document.getElementById('kpiDl').textContent = s && s.dl_mbps != null ? `${fmtNum(s.dl_mbps, 1)} Mbps` : '—';
+      document.getElementById('kpiDlSub').textContent = s && s.dl_mbps != null
+        ? `Sustained ${fmtNum(s.dl_sustained_mbps, 1)} Mbps · CV ${fmtNum(s.dl_cv_pct, 0)}% · Avg ${fmtNum(sum.avg_dl_mbps, 1)}`
+        : 'Waiting for first speed test';
+
+      document.getElementById('kpiUl').textContent = s && s.ul_mbps != null ? `${fmtNum(s.ul_mbps, 1)} Mbps` : '—';
+      document.getElementById('kpiUlSub').textContent = s && s.ul_mbps != null
+        ? `Sustained ${fmtNum(s.ul_sustained_mbps, 1)} Mbps · CV ${fmtNum(s.ul_cv_pct, 0)}% · Avg ${fmtNum(sum.avg_ul_mbps, 1)}`
+        : 'Waiting for first speed test';
+
+      if (s && s.idle_p50_ms != null) {
+        const worst = Math.max(s.dl_bloat_ms || 0, s.ul_bloat_ms || 0);
+        document.getElementById('kpiBloat').textContent = `${fmtNum(s.idle_p50_ms, 0)} ms → +${fmtNum(worst, 0)} ms`;
+        document.getElementById('kpiBloatSub').textContent = `DL +${fmtNum(s.dl_bloat_ms, 0)} ms · UL +${fmtNum(s.ul_bloat_ms, 0)} ms`;
+      } else {
+        document.getElementById('kpiBloat').textContent = '—';
+      }
+
+      document.getElementById('kpiUptime').textContent = sum.uptime_pct != null ? `${fmtNum(sum.uptime_pct, 2)}%` : '—';
+      document.getElementById('kpiUptimeSub').textContent = `${sum.fast_probe_count || 0} probes · Avg loss ${fmtNum(sum.avg_loss_pct, 2)}%`;
+
+      if (f) {
+        document.getElementById('kpiPing').textContent = `${fmtNum(f.gw_p50_ms, 1)} / ${fmtNum(f.t1_p50_ms, 1)} ms`;
+        document.getElementById('kpiPingSub').textContent = `1.1.1.1 p95 ${fmtNum(f.t1_p95_ms, 1)} ms · DNS ${fmtNum(f.dns_ms, 1)} ms`;
+      }
+
+      const ctxSrc = s || f;
+      if (ctxSrc) {
+        const colo = ctxSrc.colo || ctxSrc.cf_colo || '?';
+        const ipv = ctxSrc.ip_version || '?';
+        document.getElementById('kpiCtx').textContent = `${colo} (${ipv})`;
+        const iface = `${ctxSrc.interface_name || '?'} ${ctxSrc.interface_kind || ''}`.trim();
+        const asn = s && s.asn ? `AS${s.asn}` : '';
+        const cont = s && s.contended ? ' · CONTENDED' : '';
+        document.getElementById('kpiCtxSub').textContent = `${iface} ${asn}${cont}`.trim();
+      }
+
+      // Charts
+      drawLineChart('chartSpeed', 'tipSpeed', d.speed_tests || [], [
+        { key: 'dl_mbps', label: 'Download', color: '#38bdf8', unit: ' Mbps' },
+        { key: 'ul_mbps', label: 'Upload', color: '#a78bfa', unit: ' Mbps' },
+      ]);
+
+      drawLineChart('chartBloat', 'tipBloat', d.speed_tests || [], [
+        { key: 'idle_p50_ms', label: 'Idle p50', color: '#34d399', unit: ' ms' },
+        { key: 'dl_loaded_p50_ms', label: 'DL Loaded', color: '#fb923c', unit: ' ms' },
+        { key: 'ul_loaded_p50_ms', label: 'UL Loaded', color: '#f87171', unit: ' ms' },
+      ]);
+
+      drawLineChart('chartPing', 'tipPing', d.fast_probes || [], [
+        { key: 'gw_p50_ms', label: 'Gateway p50', color: '#34d399', unit: ' ms' },
+        { key: 't1_p50_ms', label: '1.1.1.1 p50', color: '#38bdf8', unit: ' ms' },
+        { key: 't1_p95_ms', label: '1.1.1.1 p95', color: '#fbbf24', unit: ' ms' },
+        { key: 't1_loss_pct', label: 'Loss', color: '#f87171', unit: '%' },
+      ]);
+
+      // Table (most recent first)
+      const tbody = document.getElementById('speedTableBody');
+      const speeds = [...(d.speed_tests || [])].reverse().slice(0, 30);
+      if (speeds.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="12" class="muted">No speed tests recorded in this range yet.</td></tr>';
+      } else {
+        tbody.innerHTML = speeds.map(r => {
+          const flags = [];
+          if (r.status !== 'ok') flags.push('<span class="tag bad">error</span>');
+          if (r.contended) flags.push(`<span class="tag warn">contended (${fmtNum(r.external_mbps, 1)}M)</span>`);
+          if (flags.length === 0) flags.push('<span class="tag ok">clean</span>');
+          const retrans = `${r.dl_cfl4_retrans ?? '—'} / ${r.ul_cfl4_retrans ?? '—'}`;
+          return `<tr>
+            <td>${fmtTs(r.ts)}</td>
+            <td><span class="tag info">${r.trigger}</span></td>
+            <td><strong>${fmtNum(r.dl_mbps, 1)}</strong></td>
+            <td class="muted">${fmtNum(r.dl_sustained_mbps, 1)} / ${fmtNum(r.dl_cv_pct, 0)}%</td>
+            <td><strong>${fmtNum(r.ul_mbps, 1)}</strong></td>
+            <td class="muted">${fmtNum(r.ul_sustained_mbps, 1)} / ${fmtNum(r.ul_cv_pct, 0)}%</td>
+            <td>${fmtNum(r.idle_p50_ms, 0)} ms</td>
+            <td>${bloatTag(r.dl_bloat_ms)}</td>
+            <td>${bloatTag(r.ul_bloat_ms)}</td>
+            <td class="muted">${retrans}</td>
+            <td class="muted">${r.colo || '?'} · ${r.ip_version || '?'}</td>
+            <td>${flags.join(' ')}</td>
+          </tr>`;
+        }).join('');
+      }
+
+      // Events
+      const evBox = document.getElementById('eventsList');
+      const events = d.events || [];
+      if (events.length === 0) {
+        evBox.innerHTML = '<div class="muted">No outages or sleep events in this range.</div>';
+      } else {
+        evBox.innerHTML = events.map(e => {
+          const cls = e.kind === 'outage_start' ? 'bad' : e.kind === 'host_slept' ? 'warn' : e.kind === 'outage_end' ? 'ok' : 'info';
+          const dur = e.duration_secs != null ? ` (${e.duration_secs}s)` : '';
+          return `<div class="ev">
+            <div><span class="tag ${cls}">${e.kind}</span> ${e.details || ''}${dur}</div>
+            <div class="muted">${fmtTs(e.ts)}</div>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    function drawLineChart(canvasId, tipId, rows, series) {
+      const canvas = document.getElementById(canvasId);
+      const tip = document.getElementById(tipId);
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(200, Math.floor(rect.width));
+      const h = Math.max(160, Math.floor(rect.height));
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const pad = { l: 46, r: 14, t: 14, b: 26 };
+      const plotW = w - pad.l - pad.r;
+      const plotH = h - pad.t - pad.b;
+
+      if (!rows || rows.length === 0) {
+        ctx.fillStyle = '#8b9bb4';
+        ctx.font = '13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('No data yet', w / 2, h / 2);
+        return;
+      }
+
+      let maxY = 1;
+      for (const r of rows) {
+        for (const s of series) {
+          const v = r[s.key];
+          if (v !== null && v !== undefined && v > maxY) maxY = v;
+        }
+      }
+      maxY = maxY * 1.12;
+
+      const minTs = rows[0].ts;
+      const maxTs = Math.max(rows[rows.length - 1].ts, minTs + 1);
+      const xOf = (ts) => pad.l + ((ts - minTs) / (maxTs - minTs)) * plotW;
+      const yOf = (v) => pad.t + plotH - (v / maxY) * plotH;
+
+      // Grid lines
+      ctx.strokeStyle = '#1f293d';
+      ctx.lineWidth = 1;
+      ctx.fillStyle = '#7b8ba5';
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'right';
+      for (let i = 0; i <= 4; i++) {
+        const val = (maxY / 4) * i;
+        const y = yOf(val);
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y);
+        ctx.lineTo(w - pad.r, y);
+        ctx.stroke();
+        ctx.fillText(val >= 100 ? Math.round(val) : val.toFixed(1), pad.l - 6, y + 4);
+      }
+
+      // X labels
+      ctx.textAlign = 'center';
+      const xTicks = 5;
+      for (let i = 0; i <= xTicks; i++) {
+        const ts = minTs + ((maxTs - minTs) / xTicks) * i;
+        const x = xOf(ts);
+        ctx.fillText(fmtShortTime(ts), x, h - 7);
+      }
+
+      // Series lines
+      for (const s of series) {
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        let started = false;
+        for (const r of rows) {
+          const v = r[s.key];
+          if (v === null || v === undefined) {
+            started = false;
+            continue;
+          }
+          const x = xOf(r.ts);
+          const y = yOf(v);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+
+        // Points if sparse
+        if (rows.length <= 60) {
+          ctx.fillStyle = s.color;
+          for (const r of rows) {
+            const v = r[s.key];
+            if (v === null || v === undefined) continue;
+            ctx.beginPath();
+            ctx.arc(xOf(r.ts), yOf(v), 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Hover tooltip
+      canvas.onmousemove = (ev) => {
+        const rRect = canvas.getBoundingClientRect();
+        const mx = ev.clientX - rRect.left;
+        if (mx < pad.l || mx > w - pad.r) {
+          tip.style.display = 'none';
+          return;
+        }
+        const targetTs = minTs + ((mx - pad.l) / plotW) * (maxTs - minTs);
+        let best = rows[0];
+        let bestDist = Infinity;
+        for (const r of rows) {
+          const d = Math.abs(r.ts - targetTs);
+          if (d < bestDist) { bestDist = d; best = r; }
+        }
+        const lines = [`<strong>${fmtTs(best.ts)}</strong>`];
+        for (const s of series) {
+          const v = best[s.key];
+          lines.push(`<span style="color:${s.color}">●</span> ${s.label}: ${v != null ? fmtNum(v, 1) + s.unit : '—'}`);
+        }
+        tip.innerHTML = lines.join('<br>');
+        tip.style.display = 'block';
+        const left = Math.min(w - 170, Math.max(8, mx + 12));
+        tip.style.left = `${left}px`;
+        tip.style.top = `10px`;
+      };
+      canvas.onmouseleave = () => { tip.style.display = 'none'; };
+    }
+
+    // UI Events
+    document.querySelectorAll('#rangeSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#rangeSeg button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentRange = btn.dataset.range;
+        fetchOverview();
+      });
+    });
+
+    document.getElementById('btnPing').addEventListener('click', async () => {
+      const btn = document.getElementById('btnPing');
+      btn.disabled = true;
+      btn.textContent = 'Pinging...';
+      try {
+        await fetch('/api/run/fast', { method: 'POST' });
+        await fetchOverview();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run Ping';
+      }
+    });
+
+    document.getElementById('btnSpeed').addEventListener('click', async () => {
+      const btn = document.getElementById('btnSpeed');
+      btn.disabled = true;
+      await fetch('/api/run/speed', { method: 'POST' });
+      fetchOverview();
+    });
+
+    window.addEventListener('resize', () => { if (lastData) render(lastData); });
+    fetchOverview();
+  </script>
+</body>
+</html>

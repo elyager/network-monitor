@@ -1,0 +1,49 @@
+name: Release (macOS Apple Silicon)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build release binary (Apple Silicon)
+        run: RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build --release --target aarch64-apple-darwin
+
+      - name: Package self-contained release archive
+        run: |
+          mkdir -p dist/netmon-macos-arm64/deploy
+          cp target/aarch64-apple-darwin/release/netmon dist/netmon-macos-arm64/
+          cp config.example.toml dist/netmon-macos-arm64/
+          cp SETUP.md README.md dist/netmon-macos-arm64/
+          cp deploy/* dist/netmon-macos-arm64/deploy/
+          chmod +x dist/netmon-macos-arm64/netmon dist/netmon-macos-arm64/deploy/install.sh
+          tar -C dist -czf dist/netmon-macos-arm64.tar.gz netmon-macos-arm64
+          shasum -a 256 dist/netmon-macos-arm64.tar.gz > dist/netmon-macos-arm64.tar.gz.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/netmon-macos-arm64.tar.gz
+            dist/netmon-macos-arm64.tar.gz.sha256
+          body_path: SETUP.md
+          generate_release_notes: true

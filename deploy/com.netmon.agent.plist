@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.netmon.agent</string>
+
+  <!-- Runs netmon under caffeinate -s so the always-on MacBook doesn't sleep on AC power -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-s</string>
+    <string>__HOME__/.local/bin/netmon</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>__HOME__/.config/netmon/config.toml</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>__HOME__/.local/share/netmon</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/netmon.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/netmon.err.log</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>RUST_LOG</key>
+    <string>netmon=info,tower_http=warn</string>
+  </dict>
+</dict>
+</plist>

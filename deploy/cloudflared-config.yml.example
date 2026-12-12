@@ -1,0 +1,10 @@
+# Cloudflare Tunnel config for your domain (e.g., net.example.com)
+# Copy to ~/.cloudflared/config.yml on the always-on MacBook and replace placeholders.
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /Users/<YOUR_USER>/.cloudflared/<TUNNEL_UUID>.json
+
+ingress:
+  - hostname: net.example.com
+    service: http://127.0.0.1:3000
+  - service: http_status:404

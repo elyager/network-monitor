@@ -1,0 +1,62 @@
+# netmon configuration file
+# Copy to config.toml (or pass --config /path/to/config.toml)
+
+[server]
+# Bind to localhost when exposing via Cloudflare Tunnel (e.g., net.example.com)
+bind = "127.0.0.1:3000"
+# Public URL (used for cookie security hints & documentation)
+public_url = "https://net.example.com"
+# Path to SQLite database
+db_path = "netmon.db"
+# Admin username for the web dashboard
+admin_username = "admin"
+# Session lifetime in days
+session_days = 30
+# Set true when behind HTTPS (e.g., Cloudflare Tunnel); also auto-detected via X-Forwarded-Proto
+cookie_secure = false
+
+[schedule]
+# Tier 1: Fast ping, DNS, and HTTP TTFB probe interval (seconds)
+fast_probe_interval_secs = 60
+# Tier 2: TestMy.net-style single-stream speed + bufferbloat test interval (seconds)
+speed_test_interval_secs = 1800
+# Random +/- jitter added to speed test schedule (seconds) to avoid :00/:30 traffic spikes
+speed_test_jitter_secs = 60
+# Trigger one recovery speed test after an outage ends (with cooldown)
+recovery_speed_test = true
+recovery_cooldown_secs = 600
+# Retain raw 1-minute ping samples for this many days (speed tests are kept forever)
+fast_probe_retention_days = 90
+
+[fast_probe]
+# Ping packets per target per probe
+ping_count = 10
+# Spacing between pings in milliseconds
+ping_interval_ms = 100
+# External targets (in addition to auto-detected local gateway)
+targets = ["1.1.1.1", "8.8.8.8"]
+# Hostname used to time DNS resolution
+dns_host = "cloudflare.com"
+# Cloudflare zero-byte HTTPS TTFB probe URL
+http_probe_url = "https://speed.cloudflare.com/__down?bytes=0"
+
+[speed_test]
+# Cloudflare endpoints
+download_url = "https://speed.cloudflare.com/__down"
+upload_url = "https://speed.cloudflare.com/__up"
+# TestMy.net "SmarTest" adaptive chunk ladder (bytes)
+warmup_bytes = 524288          # 512 KB
+chunk_ladder_bytes = [1048576, 4194304, 12582912, 26214400, 52428800]
+# Target duration for the final measurement transfer (seconds)
+target_duration_secs = 5.0
+# Hard cap per direction (bytes) to keep monthly bandwidth reasonable
+max_download_bytes = 52428800  # 50 MB
+max_upload_bytes = 26214400    # 25 MB
+# Loaded-latency probe cadence during download/upload (ms)
+loaded_probe_interval_ms = 250
+# Slice interval for sustained-speed consistency calculation (ms)
+slice_interval_ms = 250
+# Flag sample as locally contended if non-test NIC traffic exceeds this Mbps
+contention_threshold_mbps = 5.0
+# Request timeout per transfer (seconds)
+timeout_secs = 45
