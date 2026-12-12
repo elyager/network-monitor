@@ -71,12 +71,27 @@ ingress:
   - service: http_status:404
 ```
 
-6. Install & start `cloudflared` as a persistent background service:
+6. Test the tunnel in the foreground first to confirm your `config.yml` and credentials path work:
+```bash
+cloudflared tunnel --config ~/.cloudflared/config.yml run netmon
+```
+Wait until you see **`Registered tunnel connection`** (visit `https://net.example.com` to confirm it loads), then press `Ctrl+C`.
+
+7. Install and start `cloudflared` as a persistent background service on macOS:
 ```bash
 cloudflared service install
+launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
+launchctl kickstart -k "gui/$(id -u)/com.cloudflare.cloudflared"
 ```
 
-7. Open **`https://net.example.com`** (your configured hostname) from any device and sign in with `admin` + the password you set in Step 1.
+8. Verify the background tunnel is connected (you should see active `CONNECTOR ID` rows):
+```bash
+cloudflared tunnel info netmon
+```
+*(If you ever see Cloudflare **Error 1033**, check `tail -n 30 ~/Library/Logs/com.cloudflare.cloudflared.err.log` or re-run the `launchctl` commands above.)*
+
+9. Open **`https://net.example.com`** (your configured hostname) from any device and sign in with `admin` + the password you set in Step 1.
 
 ---
 
