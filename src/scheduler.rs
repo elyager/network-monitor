@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::db::{Database, FastProbeRecord, SpeedTestRecord};
 use crate::probes::fast::run_fast_probe;
+use crate::probes::provider::resolve_provider;
 use crate::probes::speed::run_speed_test;
 use chrono::Utc;
 use rand::Rng;
@@ -50,6 +51,7 @@ impl MonitorRunner {
 
     pub async fn execute_fast_probe(&self) -> FastProbeRecord {
         let mut rec = run_fast_probe(&self.cfg.fast_probe, &self.fast_http).await;
+        rec.provider = resolve_provider(&self.cfg.providers, Some(&self.db), rec.asn.as_deref()).await;
         match self.db.insert_fast_probe(&rec) {
             Ok(id) => rec.id = id,
             Err(e) => error!("failed to save fast probe: {e}"),
@@ -66,12 +68,14 @@ impl MonitorRunner {
         self.speed_running.store(true, Ordering::Relaxed);
         info!("starting TestMyNet-style speed test (trigger={trigger})");
         let mut rec = run_speed_test(&self.cfg.speed_test, trigger).await;
+        rec.provider = resolve_provider(&self.cfg.providers, Some(&self.db), rec.asn.as_deref()).await;
         match self.db.insert_speed_test(&rec) {
             Ok(id) => rec.id = id,
             Err(e) => error!("failed to save speed test: {e}"),
         }
         info!(
-            "speed test done (status={}, dl={:?} Mbps, ul={:?} Mbps, idle={:?}ms, dl_bloat={:?}ms, ul_bloat={:?}ms, contended={})",
+            "speed test done (provider={:?}, status={}, dl={:?} Mbps, ul={:?} Mbps, idle={:?}ms, dl_bloat={:?}ms, ul_bloat={:?}ms, contended={})",
+            rec.provider,
             rec.status,
             rec.dl_mbps,
             rec.ul_mbps,
@@ -86,6 +90,23 @@ impl MonitorRunner {
 
     pub fn spawn_background_loops(self) {
         let _ = self.db.insert_event("service_start", None, Some("netmon scheduler started"));
+
+        // One-time backfill for any historical rows that have ASN but no provider name yet
+        let bf_runner = self.clone();
+        tokio::spawn(async move {
+            if let Ok(asns) = bf_runner.db.unlabelled_asns() {
+                for asn in asns {
+                    if let Some(prov) =
+                        resolve_provider(&bf_runner.cfg.providers, Some(&bf_runner.db), Some(&asn))
+                            .await
+                        && let Ok(n) = bf_runner.db.backfill_provider_for_asn(&asn, &prov)
+                        && n > 0
+                    {
+                        info!("backfilled provider '{prov}' for AS{asn} on {n} historical rows");
+                    }
+                }
+            }
+        });
 
         // Tier 1: Fast health & ping probe loop + sleep/wake & outage detector
         let fast_runner = self.clone();

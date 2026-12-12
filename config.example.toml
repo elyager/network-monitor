@@ -60,3 +60,11 @@ slice_interval_ms = 250
 contention_threshold_mbps = 5.0
 # Request timeout per transfer (seconds)
 timeout_secs = 45
+
+[providers]
+# Optional: force a custom provider label (leave commented to auto-detect from ASN)
+# override_label = "My Fiber 1G"
+
+# Optional: friendly names for specific ASNs (any unlisted ASN is auto-resolved via DNS)
+[providers.asn_aliases]
+"14593" = "Starlink"

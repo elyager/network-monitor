@@ -135,7 +135,13 @@ async fn main() -> Result<()> {
                     .no_deflate()
                     .no_zstd()
                     .build()?;
-                let r = probes::fast::run_fast_probe(&cfg.fast_probe, &client).await;
+                let mut r = probes::fast::run_fast_probe(&cfg.fast_probe, &client).await;
+                r.provider = probes::provider::resolve_provider(
+                    &cfg.providers,
+                    db.as_ref(),
+                    r.asn.as_deref(),
+                )
+                .await;
                 if let Some(ref d) = db {
                     let _ = d.insert_fast_probe(&r);
                 }
@@ -145,7 +151,13 @@ async fn main() -> Result<()> {
             };
 
             let speed_res = if !fast_only {
-                let r = probes::speed::run_speed_test(&cfg.speed_test, "manual").await;
+                let mut r = probes::speed::run_speed_test(&cfg.speed_test, "manual").await;
+                r.provider = probes::provider::resolve_provider(
+                    &cfg.providers,
+                    db.as_ref(),
+                    r.asn.as_deref(),
+                )
+                .await;
                 if let Some(ref d) = db {
                     let _ = d.insert_speed_test(&r);
                 }
@@ -187,8 +199,10 @@ async fn main() -> Result<()> {
                 }
                 if let Some(s) = speed_res {
                     println!(
-                        "=== TestMyNet-Style Speed Test [{}] ===\n  Download  : {:?} Mbps (sustained p50={:?}, CV={:?}%, {:.1} MB in {:?}ms)\n  Upload    : {:?} Mbps (sustained p50={:?}, CV={:?}%, {:.1} MB in {:?}ms)\n  Latency   : idle p50={:?}ms | DL loaded={:?}ms (+{:?}ms bloat) | UL loaded={:?}ms (+{:?}ms bloat)\n  CF TCP L4 : DL rtt={:?}ms retrans={:?} cwnd={:?} | UL rtt={:?}ms retrans={:?} cwnd={:?}\n  Context   : Colo={:?} ASN={:?} IPv={:?} | Contended={} (ext={:?} Mbps)",
+                        "=== TestMyNet-Style Speed Test [{}] ===\n  Provider  : {} (AS{})\n  Download  : {:?} Mbps (sustained p50={:?}, CV={:?}%, {:.1} MB in {:?}ms)\n  Upload    : {:?} Mbps (sustained p50={:?}, CV={:?}%, {:.1} MB in {:?}ms)\n  Latency   : idle p50={:?}ms | DL loaded={:?}ms (+{:?}ms bloat) | UL loaded={:?}ms (+{:?}ms bloat)\n  CF TCP L4 : DL rtt={:?}ms retrans={:?} cwnd={:?} | UL rtt={:?}ms retrans={:?} cwnd={:?}\n  Context   : Colo={:?} IPv={:?} | Contended={} (ext={:?} Mbps)",
                         s.status.to_uppercase(),
+                        s.provider.as_deref().unwrap_or("Unknown"),
+                        s.asn.as_deref().unwrap_or("?"),
                         s.dl_mbps,
                         s.dl_sustained_mbps,
                         s.dl_cv_pct,
@@ -211,7 +225,6 @@ async fn main() -> Result<()> {
                         s.ul_cfl4_retrans,
                         s.ul_cfl4_cwnd,
                         s.colo,
-                        s.asn,
                         s.ip_version,
                         s.contended,
                         s.external_mbps,
@@ -229,19 +242,19 @@ async fn main() -> Result<()> {
             let since_ts = range_to_since_ts(Some(&range));
             match (kind.as_str(), format.as_str()) {
                 ("speed", "csv") => {
-                    let rows = db.query_speed_tests(since_ts, 100_000)?;
+                    let rows = db.query_speed_tests(since_ts, 100_000, None)?;
                     print!("{}", format_speed_csv(&rows));
                 }
                 ("speed", "json") => {
-                    let rows = db.query_speed_tests(since_ts, 100_000)?;
+                    let rows = db.query_speed_tests(since_ts, 100_000, None)?;
                     println!("{}", serde_json::to_string_pretty(&rows)?);
                 }
                 ("fast", "csv") => {
-                    let rows = db.query_fast_probes(since_ts, 200_000)?;
+                    let rows = db.query_fast_probes(since_ts, 200_000, None)?;
                     print!("{}", format_fast_csv(&rows));
                 }
                 ("fast", "json") => {
-                    let rows = db.query_fast_probes(since_ts, 200_000)?;
+                    let rows = db.query_fast_probes(since_ts, 200_000, None)?;
                     println!("{}", serde_json::to_string_pretty(&rows)?);
                 }
                 _ => anyhow::bail!("invalid export combination: kind={kind}, format={format}"),

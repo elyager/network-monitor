@@ -1,7 +1,9 @@
+use crate::probes::stats::{mean, percentile, round2};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -39,6 +41,8 @@ pub struct FastProbeRecord {
     pub cf_colo: Option<String>,
     pub public_ip: Option<String>,
     pub ip_version: Option<String>,
+    pub asn: Option<String>,
+    pub provider: Option<String>,
     pub error: Option<String>,
 }
 
@@ -84,6 +88,7 @@ pub struct SpeedTestRecord {
     pub public_ip: Option<String>,
     pub ip_version: Option<String>,
     pub asn: Option<String>,
+    pub provider: Option<String>,
     pub colo: Option<String>,
     pub city: Option<String>,
     pub country: Option<String>,
@@ -116,6 +121,40 @@ pub struct RangeSummary {
     pub avg_loss_pct: Option<f64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderComparison {
+    pub provider: String,
+    pub asn: Option<String>,
+    pub fast_probe_count: i64,
+    pub uptime_pct: Option<f64>,
+    pub avg_ping_p50_ms: Option<f64>,
+    pub avg_ping_p95_ms: Option<f64>,
+    pub avg_loss_pct: Option<f64>,
+    pub speed_test_count: i64,
+    pub avg_dl_mbps: Option<f64>,
+    pub p50_dl_mbps: Option<f64>,
+    pub avg_ul_mbps: Option<f64>,
+    pub p50_ul_mbps: Option<f64>,
+    pub avg_idle_ms: Option<f64>,
+    pub avg_dl_bloat_ms: Option<f64>,
+    pub avg_ul_bloat_ms: Option<f64>,
+    pub avg_dl_cv_pct: Option<f64>,
+    pub first_seen_ts: Option<i64>,
+    pub last_seen_ts: Option<i64>,
+}
+
+fn ensure_column(conn: &Connection, table: &str, col: &str, col_def: &str) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(|r| r.ok())
+        .any(|name| name == col);
+    if !exists {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {col_def}"), [])?;
+    }
+    Ok(())
+}
+
 impl Database {
     pub fn open(path: &str) -> Result<Self> {
         if let Some(parent) = Path::new(path).parent()
@@ -137,6 +176,12 @@ impl Database {
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS asn_cache (
+                asn TEXT PRIMARY KEY,
+                org_name TEXT NOT NULL,
+                updated_ts INTEGER NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS fast_probes (
@@ -167,6 +212,8 @@ impl Database {
                 cf_colo TEXT,
                 public_ip TEXT,
                 ip_version TEXT,
+                asn TEXT,
+                provider TEXT,
                 error TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_fast_probes_ts ON fast_probes(ts DESC);
@@ -212,6 +259,7 @@ impl Database {
                 public_ip TEXT,
                 ip_version TEXT,
                 asn TEXT,
+                provider TEXT,
                 colo TEXT,
                 city TEXT,
                 country TEXT,
@@ -235,9 +283,70 @@ impl Database {
         )
         .context("failed to initialize SQLite schema")?;
 
+        // Backwards-compatible migrations for existing v0.1.0 databases
+        ensure_column(&conn, "fast_probes", "asn", "TEXT")?;
+        ensure_column(&conn, "fast_probes", "provider", "TEXT")?;
+        ensure_column(&conn, "speed_tests", "provider", "TEXT")?;
+        conn.execute_batch(
+            "
+            CREATE INDEX IF NOT EXISTS idx_fast_probes_provider ON fast_probes(provider, ts DESC);
+            CREATE INDEX IF NOT EXISTS idx_speed_tests_provider ON speed_tests(provider, ts DESC);
+            ",
+        )?;
+
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
+    }
+
+    pub fn get_cached_asn(&self, asn: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        let val = conn
+            .query_row(
+                "SELECT org_name FROM asn_cache WHERE asn = ?1",
+                params![asn],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(val)
+    }
+
+    pub fn set_cached_asn(&self, asn: &str, org_name: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        let ts = Utc::now().timestamp();
+        conn.execute(
+            "INSERT INTO asn_cache (asn, org_name, updated_ts) VALUES (?1, ?2, ?3)
+             ON CONFLICT(asn) DO UPDATE SET org_name = excluded.org_name, updated_ts = excluded.updated_ts",
+            params![asn, org_name, ts],
+        )?;
+        Ok(())
+    }
+
+    /// Backfills `provider` on historical v0.1.0 rows that have `asn` populated but `provider IS NULL`.
+    pub fn backfill_provider_for_asn(&self, asn: &str, provider: &str) -> Result<usize> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        let n1 = conn.execute(
+            "UPDATE speed_tests SET provider = ?1 WHERE asn = ?2 AND (provider IS NULL OR provider = '')",
+            params![provider, asn],
+        )?;
+        let n2 = conn.execute(
+            "UPDATE fast_probes SET provider = ?1 WHERE asn = ?2 AND (provider IS NULL OR provider = '')",
+            params![provider, asn],
+        )?;
+        Ok(n1 + n2)
+    }
+
+    pub fn unlabelled_asns(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT asn FROM speed_tests WHERE asn IS NOT NULL AND asn != '' AND (provider IS NULL OR provider = '')
+             UNION
+             SELECT DISTINCT asn FROM fast_probes WHERE asn IS NOT NULL AND asn != '' AND (provider IS NULL OR provider = '')",
+        )?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
@@ -268,13 +377,13 @@ impl Database {
                 gw_p50_ms, gw_p95_ms, gw_jitter_ms, gw_loss_pct,
                 target1_host, t1_min_ms, t1_p50_ms, t1_p95_ms, t1_p99_ms, t1_jitter_ms, t1_loss_pct,
                 target2_host, t2_p50_ms, t2_p95_ms, t2_loss_pct,
-                dns_ms, http_ttfb_ms, http_adj_ms, cf_colo, public_ip, ip_version, error
+                dns_ms, http_ttfb_ms, http_adj_ms, cf_colo, public_ip, ip_version, asn, provider, error
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5,
                 ?6, ?7, ?8, ?9,
                 ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                 ?17, ?18, ?19, ?20,
-                ?21, ?22, ?23, ?24, ?25, ?26, ?27
+                ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29
             )",
             params![
                 rec.ts,
@@ -303,6 +412,8 @@ impl Database {
                 rec.cf_colo,
                 rec.public_ip,
                 rec.ip_version,
+                rec.asn,
+                rec.provider,
                 rec.error,
             ],
         )?;
@@ -322,7 +433,7 @@ impl Database {
                 gw_loaded_p50_ms, gw_loaded_p95_ms,
                 dl_cfl4_rtt_ms, dl_cfl4_retrans, dl_cfl4_lost, dl_cfl4_cwnd,
                 ul_cfl4_rtt_ms, ul_cfl4_retrans, ul_cfl4_lost, ul_cfl4_cwnd,
-                public_ip, ip_version, asn, colo, city, country,
+                public_ip, ip_version, asn, provider, colo, city, country,
                 interface_name, interface_kind, contended, external_mbps, error
             ) VALUES (
                 ?1, ?2, ?3,
@@ -334,8 +445,8 @@ impl Database {
                 ?27, ?28,
                 ?29, ?30, ?31, ?32,
                 ?33, ?34, ?35, ?36,
-                ?37, ?38, ?39, ?40, ?41, ?42,
-                ?43, ?44, ?45, ?46, ?47
+                ?37, ?38, ?39, ?40, ?41, ?42, ?43,
+                ?44, ?45, ?46, ?47, ?48
             )",
             params![
                 rec.ts,
@@ -377,6 +488,7 @@ impl Database {
                 rec.public_ip,
                 rec.ip_version,
                 rec.asn,
+                rec.provider,
                 rec.colo,
                 rec.city,
                 rec.country,
@@ -400,7 +512,12 @@ impl Database {
         Ok(conn.last_insert_rowid())
     }
 
-    pub fn query_fast_probes(&self, since_ts: i64, limit: i64) -> Result<Vec<FastProbeRecord>> {
+    pub fn query_fast_probes(
+        &self,
+        since_ts: i64,
+        limit: i64,
+        provider: Option<&str>,
+    ) -> Result<Vec<FastProbeRecord>> {
         let conn = self.conn.lock().expect("db mutex poisoned");
         let mut stmt = conn.prepare(
             "SELECT
@@ -408,14 +525,14 @@ impl Database {
                 gw_p50_ms, gw_p95_ms, gw_jitter_ms, gw_loss_pct,
                 target1_host, t1_min_ms, t1_p50_ms, t1_p95_ms, t1_p99_ms, t1_jitter_ms, t1_loss_pct,
                 target2_host, t2_p50_ms, t2_p95_ms, t2_loss_pct,
-                dns_ms, http_ttfb_ms, http_adj_ms, cf_colo, public_ip, ip_version, error
+                dns_ms, http_ttfb_ms, http_adj_ms, cf_colo, public_ip, ip_version, asn, provider, error
              FROM fast_probes
-             WHERE ts >= ?1
+             WHERE ts >= ?1 AND (?3 IS NULL OR provider = ?3)
              ORDER BY ts DESC
              LIMIT ?2",
         )?;
         let rows = stmt
-            .query_map(params![since_ts, limit], |row| {
+            .query_map(params![since_ts, limit, provider], |row| {
                 Ok(FastProbeRecord {
                     id: row.get(0)?,
                     ts: row.get(1)?,
@@ -444,14 +561,21 @@ impl Database {
                     cf_colo: row.get(24)?,
                     public_ip: row.get(25)?,
                     ip_version: row.get(26)?,
-                    error: row.get(27)?,
+                    asn: row.get(27)?,
+                    provider: row.get(28)?,
+                    error: row.get(29)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
-    pub fn query_speed_tests(&self, since_ts: i64, limit: i64) -> Result<Vec<SpeedTestRecord>> {
+    pub fn query_speed_tests(
+        &self,
+        since_ts: i64,
+        limit: i64,
+        provider: Option<&str>,
+    ) -> Result<Vec<SpeedTestRecord>> {
         let conn = self.conn.lock().expect("db mutex poisoned");
         let mut stmt = conn.prepare(
             "SELECT
@@ -464,16 +588,16 @@ impl Database {
                 gw_loaded_p50_ms, gw_loaded_p95_ms,
                 dl_cfl4_rtt_ms, dl_cfl4_retrans, dl_cfl4_lost, dl_cfl4_cwnd,
                 ul_cfl4_rtt_ms, ul_cfl4_retrans, ul_cfl4_lost, ul_cfl4_cwnd,
-                public_ip, ip_version, asn, colo, city, country,
+                public_ip, ip_version, asn, provider, colo, city, country,
                 interface_name, interface_kind, contended, external_mbps, error
              FROM speed_tests
-             WHERE ts >= ?1
+             WHERE ts >= ?1 AND (?3 IS NULL OR provider = ?3)
              ORDER BY ts DESC
              LIMIT ?2",
         )?;
         let rows = stmt
-            .query_map(params![since_ts, limit], |row| {
-                let contended_int: i64 = row.get(45)?;
+            .query_map(params![since_ts, limit, provider], |row| {
+                let contended_int: i64 = row.get(46)?;
                 Ok(SpeedTestRecord {
                     id: row.get(0)?,
                     ts: row.get(1)?,
@@ -515,14 +639,15 @@ impl Database {
                     public_ip: row.get(37)?,
                     ip_version: row.get(38)?,
                     asn: row.get(39)?,
-                    colo: row.get(40)?,
-                    city: row.get(41)?,
-                    country: row.get(42)?,
-                    interface_name: row.get(43)?,
-                    interface_kind: row.get(44)?,
+                    provider: row.get(40)?,
+                    colo: row.get(41)?,
+                    city: row.get(42)?,
+                    country: row.get(43)?,
+                    interface_name: row.get(44)?,
+                    interface_kind: row.get(45)?,
                     contended: contended_int != 0,
-                    external_mbps: row.get(46)?,
-                    error: row.get(47)?,
+                    external_mbps: row.get(47)?,
+                    error: row.get(48)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -552,7 +677,7 @@ impl Database {
         Ok(rows)
     }
 
-    pub fn query_summary(&self, since_ts: i64) -> Result<RangeSummary> {
+    pub fn query_summary(&self, since_ts: i64, provider: Option<&str>) -> Result<RangeSummary> {
         let conn = self.conn.lock().expect("db mutex poisoned");
         let (fast_count, online_count, avg_loss): (i64, i64, Option<f64>) = conn.query_row(
             "SELECT
@@ -560,8 +685,8 @@ impl Database {
                 COALESCE(SUM(CASE WHEN status != 'offline' THEN 1 ELSE 0 END), 0),
                 AVG(t1_loss_pct)
              FROM fast_probes
-             WHERE ts >= ?1",
-            params![since_ts],
+             WHERE ts >= ?1 AND (?2 IS NULL OR provider = ?2)",
+            params![since_ts, provider],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
 
@@ -581,8 +706,8 @@ impl Database {
                 AVG(dl_bloat_ms),
                 AVG(ul_bloat_ms)
              FROM speed_tests
-             WHERE ts >= ?1 AND status = 'ok'",
-            params![since_ts],
+             WHERE ts >= ?1 AND status = 'ok' AND (?2 IS NULL OR provider = ?2)",
+            params![since_ts, provider],
             |r| {
                 Ok((
                     r.get(0)?,
@@ -612,6 +737,174 @@ impl Database {
             avg_ul_bloat_ms: avg_ul_bloat,
             avg_loss_pct: avg_loss,
         })
+    }
+
+    pub fn list_providers(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT provider FROM speed_tests WHERE provider IS NOT NULL AND provider != ''
+             UNION
+             SELECT DISTINCT provider FROM fast_probes WHERE provider IS NOT NULL AND provider != ''
+             ORDER BY 1 ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Computes side-by-side statistical comparisons across all providers observed since `since_ts`.
+    pub fn query_provider_comparisons(&self, since_ts: i64) -> Result<Vec<ProviderComparison>> {
+        let conn = self.conn.lock().expect("db mutex poisoned");
+
+        #[derive(Default)]
+        struct Acc {
+            asn: Option<String>,
+            fast_total: i64,
+            fast_online: i64,
+            ping_p50: Vec<f64>,
+            ping_p95: Vec<f64>,
+            loss: Vec<f64>,
+            speed_total: i64,
+            dl: Vec<f64>,
+            ul: Vec<f64>,
+            idle: Vec<f64>,
+            dl_bloat: Vec<f64>,
+            ul_bloat: Vec<f64>,
+            dl_cv: Vec<f64>,
+            first_ts: Option<i64>,
+            last_ts: Option<i64>,
+        }
+
+        let mut map: BTreeMap<String, Acc> = BTreeMap::new();
+
+        {
+            let mut stmt = conn.prepare(
+                "SELECT COALESCE(NULLIF(provider, ''), 'Unknown'), asn, ts, status, t1_p50_ms, t1_p95_ms, t1_loss_pct
+                 FROM fast_probes
+                 WHERE ts >= ?1",
+            )?;
+            let mut rows = stmt.query(params![since_ts])?;
+            while let Some(r) = rows.next()? {
+                let prov: String = r.get(0)?;
+                let asn: Option<String> = r.get(1)?;
+                let ts: i64 = r.get(2)?;
+                let status: String = r.get(3)?;
+                let p50: Option<f64> = r.get(4)?;
+                let p95: Option<f64> = r.get(5)?;
+                let loss: Option<f64> = r.get(6)?;
+
+                let entry = map.entry(prov).or_default();
+                if entry.asn.is_none() && asn.is_some() {
+                    entry.asn = asn;
+                }
+                entry.fast_total += 1;
+                if status != "offline" {
+                    entry.fast_online += 1;
+                }
+                if let Some(v) = p50 {
+                    entry.ping_p50.push(v);
+                }
+                if let Some(v) = p95 {
+                    entry.ping_p95.push(v);
+                }
+                if let Some(v) = loss {
+                    entry.loss.push(v);
+                }
+                entry.first_ts = Some(entry.first_ts.map_or(ts, |old| old.min(ts)));
+                entry.last_ts = Some(entry.last_ts.map_or(ts, |old| old.max(ts)));
+            }
+        }
+
+        {
+            let mut stmt = conn.prepare(
+                "SELECT COALESCE(NULLIF(provider, ''), 'Unknown'), asn, ts, dl_mbps, ul_mbps, idle_p50_ms, dl_bloat_ms, ul_bloat_ms, dl_cv_pct
+                 FROM speed_tests
+                 WHERE ts >= ?1 AND status = 'ok'",
+            )?;
+            let mut rows = stmt.query(params![since_ts])?;
+            while let Some(r) = rows.next()? {
+                let prov: String = r.get(0)?;
+                let asn: Option<String> = r.get(1)?;
+                let ts: i64 = r.get(2)?;
+                let dl: Option<f64> = r.get(3)?;
+                let ul: Option<f64> = r.get(4)?;
+                let idle: Option<f64> = r.get(5)?;
+                let dl_bloat: Option<f64> = r.get(6)?;
+                let ul_bloat: Option<f64> = r.get(7)?;
+                let dl_cv: Option<f64> = r.get(8)?;
+
+                let entry = map.entry(prov).or_default();
+                if entry.asn.is_none() && asn.is_some() {
+                    entry.asn = asn;
+                }
+                entry.speed_total += 1;
+                if let Some(v) = dl {
+                    entry.dl.push(v);
+                }
+                if let Some(v) = ul {
+                    entry.ul.push(v);
+                }
+                if let Some(v) = idle {
+                    entry.idle.push(v);
+                }
+                if let Some(v) = dl_bloat {
+                    entry.dl_bloat.push(v);
+                }
+                if let Some(v) = ul_bloat {
+                    entry.ul_bloat.push(v);
+                }
+                if let Some(v) = dl_cv {
+                    entry.dl_cv.push(v);
+                }
+                entry.first_ts = Some(entry.first_ts.map_or(ts, |old| old.min(ts)));
+                entry.last_ts = Some(entry.last_ts.map_or(ts, |old| old.max(ts)));
+            }
+        }
+
+        // Drop "Unknown" if we have named providers and Unknown has 0 speed tests
+        let has_named = map.keys().any(|k| k != "Unknown");
+        if has_named {
+            if let Some(u) = map.get("Unknown")
+                && u.speed_total == 0
+                && u.fast_total == 0
+            {
+                map.remove("Unknown");
+            }
+        }
+
+        let mut out: Vec<ProviderComparison> = map
+            .into_iter()
+            .map(|(provider, a)| ProviderComparison {
+                provider,
+                asn: a.asn,
+                fast_probe_count: a.fast_total,
+                uptime_pct: if a.fast_total > 0 {
+                    Some(round2((a.fast_online as f64 / a.fast_total as f64) * 100.0))
+                } else {
+                    None
+                },
+                avg_ping_p50_ms: mean(&a.ping_p50).map(round2),
+                avg_ping_p95_ms: mean(&a.ping_p95).map(round2),
+                avg_loss_pct: mean(&a.loss).map(round2),
+                speed_test_count: a.speed_total,
+                avg_dl_mbps: mean(&a.dl).map(round2),
+                p50_dl_mbps: percentile(&a.dl, 50.0).map(round2),
+                avg_ul_mbps: mean(&a.ul).map(round2),
+                p50_ul_mbps: percentile(&a.ul, 50.0).map(round2),
+                avg_idle_ms: mean(&a.idle).map(round2),
+                avg_dl_bloat_ms: mean(&a.dl_bloat).map(round2),
+                avg_ul_bloat_ms: mean(&a.ul_bloat).map(round2),
+                avg_dl_cv_pct: mean(&a.dl_cv).map(round2),
+                first_seen_ts: a.first_ts,
+                last_seen_ts: a.last_ts,
+            })
+            .collect();
+
+        // Sort by most recently active first
+        out.sort_by(|a, b| b.last_seen_ts.cmp(&a.last_seen_ts));
+        let _ = HashMap::<String, String>::new; // keep clean imports
+        Ok(out)
     }
 
     pub fn prune_fast_probes(&self, retention_days: i64) -> Result<usize> {

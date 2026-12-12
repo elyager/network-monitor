@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -9,6 +10,17 @@ pub struct Config {
     pub schedule: ScheduleConfig,
     pub fast_probe: FastProbeConfig,
     pub speed_test: SpeedTestConfig,
+    pub providers: ProvidersConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProvidersConfig {
+    /// Optional manual provider label override (e.g. "Fiber 1G" or "Starlink Home").
+    /// Leave empty to auto-detect from ASN.
+    pub override_label: Option<String>,
+    /// Friendly display names keyed by ASN number (e.g. "14593" = "Starlink").
+    pub asn_aliases: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +78,7 @@ impl Default for Config {
             schedule: ScheduleConfig::default(),
             fast_probe: FastProbeConfig::default(),
             speed_test: SpeedTestConfig::default(),
+            providers: ProvidersConfig::default(),
         }
     }
 }
@@ -155,6 +168,11 @@ impl Config {
         }
         if let Ok(v) = std::env::var("NETMON_PUBLIC_URL") {
             cfg.server.public_url = v;
+        }
+        if let Ok(v) = std::env::var("NETMON_PROVIDER_OVERRIDE")
+            && !v.trim().is_empty()
+        {
+            cfg.providers.override_label = Some(v.trim().to_string());
         }
 
         Ok(cfg)

@@ -28,6 +28,7 @@ pub struct AppState {
 #[derive(Deserialize)]
 pub struct RangeQuery {
     pub range: Option<String>,
+    pub provider: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -212,26 +213,43 @@ pub fn range_to_since_ts(range: Option<&str>) -> i64 {
     }
 }
 
+fn normalize_provider_filter(p: Option<&str>) -> Option<&str> {
+    match p {
+        Some(s) if !s.trim().is_empty() && !s.eq_ignore_ascii_case("all") => Some(s.trim()),
+        _ => None,
+    }
+}
+
 async fn api_overview(
     State(state): State<AppState>,
     Query(q): Query<RangeQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let since_ts = range_to_since_ts(q.range.as_deref());
+    let prov = normalize_provider_filter(q.provider.as_deref());
+
     let summary = state
         .db
-        .query_summary(since_ts)
+        .query_summary(since_ts, prov)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let mut fast_probes = state
         .db
-        .query_fast_probes(since_ts, 2000)
+        .query_fast_probes(since_ts, 2000, prov)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let mut speed_tests = state
         .db
-        .query_speed_tests(since_ts, 500)
+        .query_speed_tests(since_ts, 500, prov)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let events = state
         .db
         .query_events(since_ts, 100)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let providers = state
+        .db
+        .list_providers()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let provider_comparisons = state
+        .db
+        .query_provider_comparisons(since_ts)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     let latest_fast = fast_probes.first().cloned();
@@ -256,6 +274,8 @@ async fn api_overview(
         "fast_probes": fast_probes,
         "speed_tests": speed_tests,
         "events": events,
+        "providers": providers,
+        "provider_comparisons": provider_comparisons,
         "meta": meta,
     })))
 }
@@ -284,16 +304,18 @@ async fn api_run_fast(State(state): State<AppState>) -> Json<FastProbeRecord> {
 
 pub fn format_speed_csv(rows: &[SpeedTestRecord]) -> String {
     let mut out = String::from(
-        "id,ts,trigger,status,dl_mbps,dl_sustained_mbps,dl_cv_pct,dl_bytes,dl_duration_ms,ul_mbps,ul_sustained_mbps,ul_cv_pct,ul_bytes,ul_duration_ms,idle_p50_ms,idle_p95_ms,dl_loaded_p50_ms,dl_bloat_ms,ul_loaded_p50_ms,ul_bloat_ms,gw_loaded_p50_ms,dl_cfl4_rtt_ms,dl_cfl4_retrans,ul_cfl4_rtt_ms,ul_cfl4_retrans,colo,asn,ip_version,interface_kind,contended,external_mbps\n",
+        "id,ts,provider,asn,trigger,status,dl_mbps,dl_sustained_mbps,dl_cv_pct,dl_bytes,dl_duration_ms,ul_mbps,ul_sustained_mbps,ul_cv_pct,ul_bytes,ul_duration_ms,idle_p50_ms,idle_p95_ms,dl_loaded_p50_ms,dl_bloat_ms,ul_loaded_p50_ms,ul_bloat_ms,gw_loaded_p50_ms,dl_cfl4_rtt_ms,dl_cfl4_retrans,ul_cfl4_rtt_ms,ul_cfl4_retrans,colo,ip_version,interface_kind,contended,external_mbps\n",
     );
     for r in rows {
         let f = |v: Option<f64>| v.map(|x| format!("{x:.2}")).unwrap_or_default();
         let i = |v: Option<i64>| v.map(|x| x.to_string()).unwrap_or_default();
         let s = |v: &Option<String>| v.clone().unwrap_or_default().replace(',', ";");
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             r.id,
             r.ts,
+            s(&r.provider),
+            s(&r.asn),
             r.trigger,
             r.status,
             f(r.dl_mbps),
@@ -318,7 +340,6 @@ pub fn format_speed_csv(rows: &[SpeedTestRecord]) -> String {
             f(r.ul_cfl4_rtt_ms),
             i(r.ul_cfl4_retrans),
             s(&r.colo),
-            s(&r.asn),
             s(&r.ip_version),
             s(&r.interface_kind),
             r.contended,
@@ -330,15 +351,17 @@ pub fn format_speed_csv(rows: &[SpeedTestRecord]) -> String {
 
 pub fn format_fast_csv(rows: &[FastProbeRecord]) -> String {
     let mut out = String::from(
-        "id,ts,status,interface_name,interface_kind,gateway_ip,gw_p50_ms,gw_p95_ms,gw_loss_pct,target1,t1_p50_ms,t1_p95_ms,t1_p99_ms,t1_jitter_ms,t1_loss_pct,target2,t2_p50_ms,t2_loss_pct,dns_ms,http_ttfb_ms,http_adj_ms,cf_colo,ip_version\n",
+        "id,ts,provider,asn,status,interface_name,interface_kind,gateway_ip,gw_p50_ms,gw_p95_ms,gw_loss_pct,target1,t1_p50_ms,t1_p95_ms,t1_p99_ms,t1_jitter_ms,t1_loss_pct,target2,t2_p50_ms,t2_loss_pct,dns_ms,http_ttfb_ms,http_adj_ms,cf_colo,ip_version\n",
     );
     for r in rows {
         let f = |v: Option<f64>| v.map(|x| format!("{x:.2}")).unwrap_or_default();
         let s = |v: &Option<String>| v.clone().unwrap_or_default().replace(',', ";");
         out.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             r.id,
             r.ts,
+            s(&r.provider),
+            s(&r.asn),
             r.status,
             s(&r.interface_name),
             s(&r.interface_kind),
@@ -370,9 +393,10 @@ async fn api_export_speed_csv(
     Query(q): Query<RangeQuery>,
 ) -> Result<Response, (StatusCode, String)> {
     let since_ts = range_to_since_ts(q.range.as_deref());
+    let prov = normalize_provider_filter(q.provider.as_deref());
     let rows = state
         .db
-        .query_speed_tests(since_ts, 10_000)
+        .query_speed_tests(since_ts, 10_000, prov)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let csv = format_speed_csv(&rows);
     Ok((
@@ -393,9 +417,10 @@ async fn api_export_speed_json(
     Query(q): Query<RangeQuery>,
 ) -> Result<Response, (StatusCode, String)> {
     let since_ts = range_to_since_ts(q.range.as_deref());
+    let prov = normalize_provider_filter(q.provider.as_deref());
     let rows = state
         .db
-        .query_speed_tests(since_ts, 10_000)
+        .query_speed_tests(since_ts, 10_000, prov)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let json = serde_json::to_string_pretty(&rows)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -417,9 +442,10 @@ async fn api_export_fast_csv(
     Query(q): Query<RangeQuery>,
 ) -> Result<Response, (StatusCode, String)> {
     let since_ts = range_to_since_ts(q.range.as_deref());
+    let prov = normalize_provider_filter(q.provider.as_deref());
     let rows = state
         .db
-        .query_fast_probes(since_ts, 50_000)
+        .query_fast_probes(since_ts, 50_000, prov)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let csv = format_fast_csv(&rows);
     Ok((

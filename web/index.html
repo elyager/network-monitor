@@ -114,6 +114,8 @@
     .btn.primary { background: var(--blue); color: #06101a; border-color: var(--blue); font-weight: 600; }
     .btn.primary:hover { opacity: 0.9; color: #06101a; }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    select.btn { appearance: auto; padding-right: 0.6rem; }
+    .win { color: var(--green); font-weight: 700; }
 
     .kpis {
       display: grid;
@@ -277,6 +279,9 @@
         <span id="runningPill" class="pill neutral" style="display:none;">Running Speed Test...</span>
       </div>
       <div class="controls">
+        <select class="btn" id="providerSelect" title="Filter by ISP / Provider">
+          <option value="all">All Providers</option>
+        </select>
         <div class="seg" id="rangeSeg">
           <button data-range="6h">6h</button>
           <button data-range="24h" class="active">24h</button>
@@ -376,6 +381,34 @@
 
     <div class="card">
       <div class="card-head">
+        <h2>Provider Comparison (Side-by-Side)</h2>
+        <span class="muted">Green highlights the winner in each metric when 2+ providers are recorded</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Provider</th>
+              <th>Uptime</th>
+              <th>Avg Loss</th>
+              <th>Ping p50 / p95</th>
+              <th>DL Avg (p50)</th>
+              <th>UL Avg (p50)</th>
+              <th>DL Bloat</th>
+              <th>UL Bloat</th>
+              <th>DL Consistency</th>
+              <th>Samples (Ping / Speed)</th>
+            </tr>
+          </thead>
+          <tbody id="providerCompBody">
+            <tr><td colspan="10" class="muted">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
         <h2>Recent Speed Tests (Single-Stream + CF L4 TCP Telemetry)</h2>
         <span class="muted" id="lastUpdated">—</span>
       </div>
@@ -384,6 +417,7 @@
           <thead>
             <tr>
               <th>Time</th>
+              <th>Provider</th>
               <th>Trigger</th>
               <th>DL Mbps</th>
               <th>DL Sust / CV</th>
@@ -398,7 +432,7 @@
             </tr>
           </thead>
           <tbody id="speedTableBody">
-            <tr><td colspan="12" class="muted">Loading...</td></tr>
+            <tr><td colspan="13" class="muted">Loading...</td></tr>
           </tbody>
         </table>
       </div>
@@ -416,6 +450,7 @@
 
   <script>
     let currentRange = '24h';
+    let currentProvider = 'all';
     let lastData = null;
     let pollTimer = null;
 
@@ -431,7 +466,7 @@
 
     async function fetchOverview() {
       try {
-        const res = await fetch(`/api/overview?range=${encodeURIComponent(currentRange)}`);
+        const res = await fetch(`/api/overview?range=${encodeURIComponent(currentRange)}&provider=${encodeURIComponent(currentProvider)}`);
         if (res.status === 401) {
           window.location.href = '/login';
           return;
@@ -467,9 +502,20 @@
       runningPill.style.display = d.speed_test_running ? 'inline-flex' : 'none';
       btnSpeed.disabled = d.speed_test_running;
 
-      document.getElementById('exportSpeedCsv').href = `/api/export/speed.csv?range=${currentRange}`;
-      document.getElementById('exportSpeedJson').href = `/api/export/speed.json?range=${currentRange}`;
+      document.getElementById('exportSpeedCsv').href = `/api/export/speed.csv?range=${currentRange}&provider=${encodeURIComponent(currentProvider)}`;
+      document.getElementById('exportSpeedJson').href = `/api/export/speed.json?range=${currentRange}&provider=${encodeURIComponent(currentProvider)}`;
       document.getElementById('lastUpdated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+
+      // Sync provider selector options
+      const sel = document.getElementById('providerSelect');
+      const provList = d.providers || [];
+      const wantedOpts = ['all', ...provList];
+      const existingOpts = [...sel.options].map(o => o.value);
+      if (JSON.stringify(wantedOpts) !== JSON.stringify(existingOpts)) {
+        sel.innerHTML = '<option value="all">All Providers</option>' +
+          provList.map(p => `<option value="${p}">${p}</option>`).join('');
+        sel.value = wantedOpts.includes(currentProvider) ? currentProvider : 'all';
+      }
 
       // KPIs
       document.getElementById('kpiDl').textContent = s && s.dl_mbps != null ? `${fmtNum(s.dl_mbps, 1)} Mbps` : '—';
@@ -500,13 +546,49 @@
 
       const ctxSrc = s || f;
       if (ctxSrc) {
+        const provName = ctxSrc.provider || (ctxSrc.asn ? `AS${ctxSrc.asn}` : '?');
         const colo = ctxSrc.colo || ctxSrc.cf_colo || '?';
         const ipv = ctxSrc.ip_version || '?';
-        document.getElementById('kpiCtx').textContent = `${colo} (${ipv})`;
+        document.getElementById('kpiCtx').textContent = `${provName}`;
         const iface = `${ctxSrc.interface_name || '?'} ${ctxSrc.interface_kind || ''}`.trim();
-        const asn = s && s.asn ? `AS${s.asn}` : '';
         const cont = s && s.contended ? ' · CONTENDED' : '';
-        document.getElementById('kpiCtxSub').textContent = `${iface} ${asn}${cont}`.trim();
+        document.getElementById('kpiCtxSub').textContent = `${colo} (${ipv}) · ${iface}${cont}`.trim();
+      }
+
+      // Provider Comparison Table
+      const compBody = document.getElementById('providerCompBody');
+      const comps = d.provider_comparisons || [];
+      if (comps.length === 0) {
+        compBody.innerHTML = '<tr><td colspan="10" class="muted">No provider data recorded in this range yet.</td></tr>';
+      } else {
+        const multi = comps.length >= 2;
+        const bestMax = (key) => multi ? Math.max(...comps.map(c => c[key] ?? -Infinity)) : null;
+        const bestMin = (key) => multi ? Math.min(...comps.map(c => c[key] ?? Infinity)) : null;
+        const wUp = bestMax('uptime_pct');
+        const wLoss = bestMin('avg_loss_pct');
+        const wPing = bestMin('avg_ping_p50_ms');
+        const wDl = bestMax('avg_dl_mbps');
+        const wUl = bestMax('avg_ul_mbps');
+        const wDlBloat = bestMin('avg_dl_bloat_ms');
+        const wUlBloat = bestMin('avg_ul_bloat_ms');
+        const wCv = bestMin('avg_dl_cv_pct');
+        const clsIf = (val, target) => (multi && val != null && val === target) ? ' class="win"' : '';
+
+        compBody.innerHTML = comps.map(c => {
+          const asnBadge = c.asn ? ` <span class="muted">AS${c.asn}</span>` : '';
+          return `<tr>
+            <td><strong>${c.provider}</strong>${asnBadge}</td>
+            <td${clsIf(c.uptime_pct, wUp)}>${c.uptime_pct != null ? fmtNum(c.uptime_pct, 2) + '%' : '—'}</td>
+            <td${clsIf(c.avg_loss_pct, wLoss)}>${c.avg_loss_pct != null ? fmtNum(c.avg_loss_pct, 2) + '%' : '—'}</td>
+            <td${clsIf(c.avg_ping_p50_ms, wPing)}>${fmtNum(c.avg_ping_p50_ms, 1)} / ${fmtNum(c.avg_ping_p95_ms, 1)} ms</td>
+            <td${clsIf(c.avg_dl_mbps, wDl)}>${fmtNum(c.avg_dl_mbps, 1)} Mbps <span class="muted">(${fmtNum(c.p50_dl_mbps, 1)})</span></td>
+            <td${clsIf(c.avg_ul_mbps, wUl)}>${fmtNum(c.avg_ul_mbps, 1)} Mbps <span class="muted">(${fmtNum(c.p50_ul_mbps, 1)})</span></td>
+            <td${clsIf(c.avg_dl_bloat_ms, wDlBloat)}>${c.avg_dl_bloat_ms != null ? '+' + fmtNum(c.avg_dl_bloat_ms, 0) + ' ms' : '—'}</td>
+            <td${clsIf(c.avg_ul_bloat_ms, wUlBloat)}>${c.avg_ul_bloat_ms != null ? '+' + fmtNum(c.avg_ul_bloat_ms, 0) + ' ms' : '—'}</td>
+            <td${clsIf(c.avg_dl_cv_pct, wCv)}>${c.avg_dl_cv_pct != null ? fmtNum(c.avg_dl_cv_pct, 1) + '%' : '—'}</td>
+            <td class="muted">${c.fast_probe_count} / ${c.speed_test_count}</td>
+          </tr>`;
+        }).join('');
       }
 
       // Charts
@@ -532,7 +614,7 @@
       const tbody = document.getElementById('speedTableBody');
       const speeds = [...(d.speed_tests || [])].reverse().slice(0, 30);
       if (speeds.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="12" class="muted">No speed tests recorded in this range yet.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="13" class="muted">No speed tests recorded in this range yet.</td></tr>';
       } else {
         tbody.innerHTML = speeds.map(r => {
           const flags = [];
@@ -542,6 +624,7 @@
           const retrans = `${r.dl_cfl4_retrans ?? '—'} / ${r.ul_cfl4_retrans ?? '—'}`;
           return `<tr>
             <td>${fmtTs(r.ts)}</td>
+            <td><strong>${r.provider || (r.asn ? 'AS' + r.asn : '—')}</strong></td>
             <td><span class="tag info">${r.trigger}</span></td>
             <td><strong>${fmtNum(r.dl_mbps, 1)}</strong></td>
             <td class="muted">${fmtNum(r.dl_sustained_mbps, 1)} / ${fmtNum(r.dl_cv_pct, 0)}%</td>
@@ -704,6 +787,10 @@
     }
 
     // UI Events
+    document.getElementById('providerSelect').addEventListener('change', (e) => {
+      currentProvider = e.target.value;
+      fetchOverview();
+    });
     document.querySelectorAll('#rangeSeg button').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('#rangeSeg button').forEach(b => b.classList.remove('active'));

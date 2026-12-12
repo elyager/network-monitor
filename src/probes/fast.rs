@@ -115,6 +115,7 @@ pub struct HttpProbeResult {
     pub colo: Option<String>,
     pub public_ip: Option<String>,
     pub ip_version: Option<String>,
+    pub asn: Option<String>,
     pub error: Option<String>,
 }
 
@@ -175,6 +176,12 @@ pub async fn measure_http_probe(client: &Client, url: &str) -> HttpProbeResult {
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string());
             let ip_version = public_ip.as_deref().map(ip_version_from_str);
+            let asn = r
+                .headers()
+                .get("cf-meta-asn")
+                .or_else(|| r.headers().get("asn"))
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string());
             // Consume empty body so connection can be reused cleanly
             let _ = r.bytes().await;
             HttpProbeResult {
@@ -183,6 +190,7 @@ pub async fn measure_http_probe(client: &Client, url: &str) -> HttpProbeResult {
                 colo,
                 public_ip,
                 ip_version,
+                asn,
                 error: None,
             }
         }
@@ -269,6 +277,8 @@ pub async fn run_fast_probe(cfg: &FastProbeConfig, http_client: &Client) -> Fast
         cf_colo: http_res.colo,
         public_ip: http_res.public_ip,
         ip_version: http_res.ip_version,
+        asn: http_res.asn,
+        provider: None,
         error: http_res.error,
     }
 }

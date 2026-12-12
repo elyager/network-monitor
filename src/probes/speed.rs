@@ -453,6 +453,7 @@ pub async fn run_speed_test(cfg: &SpeedTestConfig, trigger: &str) -> SpeedTestRe
         public_ip: None,
         ip_version: None,
         asn: None,
+        provider: None,
         colo: None,
         city: None,
         country: None,
