@@ -94,12 +94,8 @@ cloudflared tunnel route dns netmon net.example.com
    cloudflared tunnel --config ~/.cloudflared/config.yml run netmon
    ```
 
-7. Install and start `cloudflared` as an always-on background service:
+7. Install and start `cloudflared` as an always-on background LaunchAgent on macOS (see [SETUP.md](SETUP.md) for the full copy-paste `com.cloudflare.cloudflared.plist` snippet), then verify active connections:
    ```bash
-   cloudflared service install
-   launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist 2>/dev/null || true
-   launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
-   launchctl kickstart -k "gui/$(id -u)/com.cloudflare.cloudflared"
    cloudflared tunnel info netmon
    ```
 

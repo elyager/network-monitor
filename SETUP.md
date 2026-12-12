@@ -77,9 +77,40 @@ cloudflared tunnel --config ~/.cloudflared/config.yml run netmon
 ```
 Wait until you see **`Registered tunnel connection`** (visit `https://net.example.com` to confirm it loads), then press `Ctrl+C`.
 
-7. Install and start `cloudflared` as a persistent background service on macOS:
+7. Install and start `cloudflared` as a persistent background service on macOS (writes an explicit LaunchAgent pointing directly at `~/.cloudflared/config.yml` and `netmon` to avoid `cloudflared service install` path quirks):
 ```bash
-cloudflared service install
+CF_BIN="$(which cloudflared)"
+
+cat > ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.cloudflare.cloudflared</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${CF_BIN}</string>
+    <string>tunnel</string>
+    <string>--config</string>
+    <string>${HOME}/.cloudflared/config.yml</string>
+    <string>run</string>
+    <string>netmon</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>${HOME}/Library/Logs/cloudflared.log</string>
+  <key>StandardErrorPath</key>
+  <string>${HOME}/Library/Logs/cloudflared.err.log</string>
+</dict>
+</plist>
+EOF
+
 launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
 launchctl kickstart -k "gui/$(id -u)/com.cloudflare.cloudflared"
@@ -89,7 +120,7 @@ launchctl kickstart -k "gui/$(id -u)/com.cloudflare.cloudflared"
 ```bash
 cloudflared tunnel info netmon
 ```
-*(If you ever see Cloudflare **Error 1033**, check `tail -n 30 ~/Library/Logs/com.cloudflare.cloudflared.err.log` or re-run the `launchctl` commands above.)*
+*(If you ever see Cloudflare **Error 1033**, check `tail -n 30 ~/Library/Logs/cloudflared.err.log` or re-run the `launchctl` commands above.)*
 
 9. Open **`https://net.example.com`** (your configured hostname) from any device and sign in with `admin` + the password you set in Step 1.
 
