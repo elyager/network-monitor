@@ -89,9 +89,18 @@ cloudflared tunnel route dns netmon net.example.com
      - service: http_status:404
    ```
 
-6. Install `cloudflared` as an always-on background service:
+6. Test the tunnel in the foreground first (wait for `Registered tunnel connection`, then press `Ctrl+C`):
+   ```bash
+   cloudflared tunnel --config ~/.cloudflared/config.yml run netmon
+   ```
+
+7. Install and start `cloudflared` as an always-on background service:
    ```bash
    cloudflared service install
+   launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist 2>/dev/null || true
+   launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
+   launchctl kickstart -k "gui/$(id -u)/com.cloudflare.cloudflared"
+   cloudflared tunnel info netmon
    ```
 
 Visit **`https://net.example.com`** (your configured hostname) and sign in with `admin` and the password you set during installation.
